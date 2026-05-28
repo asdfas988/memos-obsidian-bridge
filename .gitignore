@@ -1,0 +1,11 @@
+.memoryos/
+upstream/
+*.pyc
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+.env
+dist/
+build/

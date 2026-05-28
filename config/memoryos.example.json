@@ -1,0 +1,6 @@
+{
+  "db_path": ".memoryos/memory.db",
+  "vault_path": "D:\\AgentMemory",
+  "default_limit": 8,
+  "context_max_chars": 6000
+}

@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "memos-memory": {
+      "command": "python",
+      "args": [
+        "-m",
+        "memos_obsidian_bridge",
+        "mcp",
+        "--db",
+        "D:\\memos-memory\\memory.db",
+        "--vault",
+        "D:\\AgentMemory"
+      ]
+    }
+  }
+}
