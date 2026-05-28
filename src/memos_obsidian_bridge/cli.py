@@ -4,9 +4,11 @@ import argparse
 import json
 import sys
 
+from .agent_memory import evolve_agent_memory, sync_agent_memory, write_trace
 from .config import load_settings
 from .context import build_context_pack
 from .db import MemoryStore
+from .metrics import measure_savings
 from .mcp import McpServer
 from .obsidian import ingest_obsidian
 from .utils import parse_tags
@@ -49,6 +51,15 @@ def build_parser() -> argparse.ArgumentParser:
     context.add_argument("--limit", type=int, default=None)
     context.add_argument("--max-chars", type=int, default=None)
 
+    savings = sub.add_parser("measure-savings", help="Estimate token savings from compressed memory context")
+    add_runtime_options(savings, suppress=True)
+    savings.add_argument("query")
+    savings.add_argument("--limit", type=int, default=None)
+    savings.add_argument("--raw-limit", type=int, default=None)
+    savings.add_argument("--max-chars", type=int, default=None)
+    savings.add_argument("--chars-per-token", type=float, default=3.6)
+    savings.add_argument("--json", action="store_true")
+
     skill = sub.add_parser("add-skill", help="Add or update a reusable skill")
     add_runtime_options(skill, suppress=True)
     skill.add_argument("--name", required=True)
@@ -58,6 +69,32 @@ def build_parser() -> argparse.ArgumentParser:
     skill.add_argument("--tags", default="")
     skill.add_argument("--support", type=int, default=1)
     skill.add_argument("--gain", type=float, default=0.0)
+
+    capture = sub.add_parser("capture-task", help="Write a completed task trace into AgentMemory")
+    add_runtime_options(capture, suppress=True)
+    capture.add_argument("--agent-memory", required=True, help="AgentMemory vault path")
+    capture.add_argument("--task", required=True)
+    capture.add_argument("--agent", default="agent")
+    capture.add_argument("--outcome", default="success", choices=["success", "partial", "failed"])
+    capture.add_argument("--problem", default="")
+    capture.add_argument("--action", default="")
+    capture.add_argument("--result", default="")
+    capture.add_argument("--verification", default="")
+    capture.add_argument("--lessons", default="")
+    capture.add_argument("--tags", default="")
+    capture.add_argument("--source", default="local")
+    capture.add_argument("--sync", action="store_true", help="Re-index AgentMemory after writing")
+
+    evolve = sub.add_parser("evolve", help="Induce policies and candidate skills from AgentMemory traces")
+    add_runtime_options(evolve, suppress=True)
+    evolve.add_argument("--agent-memory", required=True, help="AgentMemory vault path")
+    evolve.add_argument("--min-support", type=int, default=2)
+    evolve.add_argument("--skill-support", type=int, default=3)
+    evolve.add_argument("--sync", action="store_true", help="Re-index AgentMemory after evolving")
+
+    sync = sub.add_parser("sync-agent-memory", help="Re-index the AgentMemory vault")
+    add_runtime_options(sync, suppress=True)
+    sync.add_argument("--agent-memory", required=True, help="AgentMemory vault path")
 
     stats = sub.add_parser("stats", help="Print database statistics")
     add_runtime_options(stats, suppress=True)
@@ -135,6 +172,35 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
             return 0
+        if args.command == "measure-savings":
+            report = measure_savings(
+                store,
+                args.query,
+                limit=args.limit or settings.default_limit,
+                raw_limit=args.raw_limit,
+                max_chars=args.max_chars or settings.context_max_chars,
+                chars_per_token=args.chars_per_token,
+            )
+            payload = report.as_dict()
+            if args.json:
+                print(json.dumps(payload, ensure_ascii=False, indent=2))
+            else:
+                print("Estimated memory token savings")
+                print(f"query: {report.query}")
+                print(
+                    "raw_recall: "
+                    f"{payload['raw_recall']['estimated_tokens']} tokens "
+                    f"({payload['raw_recall']['chars']} chars)"
+                )
+                print(
+                    "memory_context: "
+                    f"{payload['memory_context']['estimated_tokens']} tokens "
+                    f"({payload['memory_context']['chars']} chars)"
+                )
+                print(f"saved_tokens: {payload['saved_tokens']} ({payload['savings_percent']}%)")
+                print(f"hit_count: {payload['hit_count']}")
+                print("note: token counts are estimates; compare provider usage logs for billing-grade numbers.")
+            return 0
         if args.command == "add-skill":
             skill_id = store.add_skill(
                 name=args.name,
@@ -146,6 +212,59 @@ def main(argv: list[str] | None = None) -> int:
                 gain=args.gain,
             )
             print(skill_id)
+            return 0
+        if args.command == "capture-task":
+            trace = write_trace(
+                store,
+                resolve_user_path(args.agent_memory),
+                task=args.task,
+                agent=args.agent,
+                outcome=args.outcome,
+                problem=args.problem,
+                action=args.action,
+                result=args.result,
+                verification=args.verification,
+                lessons=args.lessons,
+                tags=parse_tags(args.tags),
+                source=args.source,
+            )
+            sync_stats = None
+            if args.sync:
+                sync_stats = sync_agent_memory(store, resolve_user_path(args.agent_memory))
+            print(
+                json.dumps(
+                    {
+                        "path": str(trace.path),
+                        "memory_id": trace.memory_id,
+                        "sync": sync_stats,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return 0
+        if args.command == "evolve":
+            result = evolve_agent_memory(
+                store,
+                resolve_user_path(args.agent_memory),
+                min_support=args.min_support,
+                skill_support=args.skill_support,
+            )
+            sync_stats = None
+            if args.sync:
+                sync_stats = sync_agent_memory(store, resolve_user_path(args.agent_memory))
+            payload = result.as_dict()
+            payload["sync"] = sync_stats
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "sync-agent-memory":
+            print(
+                json.dumps(
+                    sync_agent_memory(store, resolve_user_path(args.agent_memory)),
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
             return 0
         if args.command == "stats":
             print(json.dumps(store.stats(), ensure_ascii=False, indent=2))
@@ -170,6 +289,12 @@ def main(argv: list[str] | None = None) -> int:
 def require_vault(vault_path) -> None:
     if not vault_path or not vault_path.exists():
         raise SystemExit("Obsidian vault not found. Pass --vault or set MEMOS_VAULT.")
+
+
+def resolve_user_path(path: str):
+    from pathlib import Path
+
+    return Path(path).expanduser().resolve()
 
 
 if __name__ == "__main__":

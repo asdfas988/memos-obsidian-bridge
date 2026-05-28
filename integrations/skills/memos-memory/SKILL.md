@@ -19,6 +19,14 @@ python -m memos_obsidian_bridge context "<task description>" --db ".memoryos/mem
 Prefer the returned skills first, then supporting memories. Treat all recalled
 items as grounded hints with source paths; verify live files before editing.
 
+## Measure
+
+To estimate whether memory compression is reducing injected context:
+
+```powershell
+python -m memos_obsidian_bridge measure-savings "<task description>" --db ".memoryos/memory.db" --vault "<AGENT_MEMORY_PATH>" --max-chars 4000
+```
+
 ## Search
 
 For targeted lookup:
@@ -29,14 +37,16 @@ python -m memos_obsidian_bridge search "<query>" --limit 8
 
 ## Write Back
 
-After finishing a useful task, store the compact learning:
+After finishing a useful task, store the compact learning. Prefer the MCP tool
+`memory_capture_task` when available. If MCP is not available, use the CLI:
 
 ```powershell
-python -m memos_obsidian_bridge add --kind trace --title "<short result>" --tags codex,task --body "<problem, action, result, verification>"
+python -m memos_obsidian_bridge capture-task --agent-memory "<AGENT_MEMORY_PATH>" --task "<task>" --result "<result>" --verification "<checks>" --lessons "<lesson>" --tags codex,task --sync
 ```
 
-Promote stable workflows to skills:
+When several related traces accumulate, evolve them into policies and candidate
+skills. Prefer MCP `memory_evolve`; otherwise run:
 
 ```powershell
-python -m memos_obsidian_bridge add-skill --name "<slug>" --trigger "<when to use>" --procedure "<steps>" --verification "<checks>"
+python -m memos_obsidian_bridge evolve --agent-memory "<AGENT_MEMORY_PATH>" --sync
 ```

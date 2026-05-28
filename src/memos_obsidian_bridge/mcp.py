@@ -4,8 +4,10 @@ import json
 import sys
 from typing import Any, BinaryIO
 
+from .agent_memory import evolve_agent_memory, sync_agent_memory, write_trace
 from .context import build_context_pack
 from .db import MemoryStore
+from .metrics import measure_savings
 from .obsidian import ingest_obsidian
 
 
@@ -51,6 +53,21 @@ TOOLS = [
         },
     },
     {
+        "name": "memory_measure_savings",
+        "description": "Estimate token savings from compressed memory context versus raw recalled memory text.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                "raw_limit": {"type": "integer", "minimum": 1, "maximum": 50},
+                "max_chars": {"type": "integer", "minimum": 1000, "maximum": 20000},
+                "chars_per_token": {"type": "number", "minimum": 0.5, "maximum": 8.0},
+            },
+            "required": ["query"],
+        },
+    },
+    {
         "name": "skill_add",
         "description": "Add or update a reusable skill.",
         "inputSchema": {
@@ -68,6 +85,46 @@ TOOLS = [
     {
         "name": "obsidian_ingest",
         "description": "Index Markdown notes from the configured Obsidian vault.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+        },
+    },
+    {
+        "name": "memory_capture_task",
+        "description": "Write a completed task trace into the configured AgentMemory vault and SQLite memory.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task": {"type": "string"},
+                "agent": {"type": "string"},
+                "outcome": {"type": "string", "enum": ["success", "partial", "failed"]},
+                "problem": {"type": "string"},
+                "action": {"type": "string"},
+                "result": {"type": "string"},
+                "verification": {"type": "string"},
+                "lessons": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "sync": {"type": "boolean"},
+            },
+            "required": ["task"],
+        },
+    },
+    {
+        "name": "memory_evolve",
+        "description": "Induce policies and candidate skills from accumulated AgentMemory traces.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "min_support": {"type": "integer", "minimum": 1, "maximum": 20},
+                "skill_support": {"type": "integer", "minimum": 1, "maximum": 20},
+                "sync": {"type": "boolean"},
+            },
+        },
+    },
+    {
+        "name": "memory_sync_agent_memory",
+        "description": "Re-index the configured AgentMemory vault.",
         "inputSchema": {
             "type": "object",
             "properties": {},
@@ -140,6 +197,16 @@ class McpServer:
                 tags=args.get("tags") or [],
             )
             return tool_text(f"Stored memory {memory_id}")
+        if name == "memory_measure_savings":
+            report = measure_savings(
+                self.store,
+                str(args["query"]),
+                limit=int(args.get("limit") or 8),
+                raw_limit=int(args["raw_limit"]) if args.get("raw_limit") else None,
+                max_chars=int(args.get("max_chars") or 6000),
+                chars_per_token=float(args.get("chars_per_token") or 3.6),
+            )
+            return tool_text(json.dumps(report.as_dict(), ensure_ascii=False, indent=2))
         if name == "skill_add":
             skill_id = self.store.add_skill(
                 name=str(args["name"]),
@@ -154,6 +221,47 @@ class McpServer:
                 raise ValueError("No vault path configured")
             stats = ingest_obsidian(self.store, self.vault_path)
             return tool_text(json.dumps(stats.as_dict(), ensure_ascii=False, indent=2))
+        if name == "memory_capture_task":
+            if not self.vault_path:
+                raise ValueError("No AgentMemory vault path configured")
+            written = write_trace(
+                self.store,
+                self.vault_path,
+                task=str(args["task"]),
+                agent=str(args.get("agent") or "agent"),
+                outcome=str(args.get("outcome") or "success"),
+                problem=str(args.get("problem") or ""),
+                action=str(args.get("action") or ""),
+                result=str(args.get("result") or ""),
+                verification=str(args.get("verification") or ""),
+                lessons=str(args.get("lessons") or ""),
+                tags=args.get("tags") or [],
+                source="mcp",
+            )
+            sync_stats = sync_agent_memory(self.store, self.vault_path) if args.get("sync") else None
+            return tool_text(
+                json.dumps(
+                    {"path": str(written.path), "memory_id": written.memory_id, "sync": sync_stats},
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+        if name == "memory_evolve":
+            if not self.vault_path:
+                raise ValueError("No AgentMemory vault path configured")
+            evolved = evolve_agent_memory(
+                self.store,
+                self.vault_path,
+                min_support=int(args.get("min_support") or 2),
+                skill_support=int(args.get("skill_support") or 3),
+            )
+            payload = evolved.as_dict()
+            payload["sync"] = sync_agent_memory(self.store, self.vault_path) if args.get("sync") else None
+            return tool_text(json.dumps(payload, ensure_ascii=False, indent=2))
+        if name == "memory_sync_agent_memory":
+            if not self.vault_path:
+                raise ValueError("No AgentMemory vault path configured")
+            return tool_text(json.dumps(sync_agent_memory(self.store, self.vault_path), ensure_ascii=False, indent=2))
         raise ValueError(f"Unknown tool: {name}")
 
 
@@ -197,4 +305,3 @@ def write_message(stdout: BinaryIO, message: dict[str, Any]) -> None:
     stdout.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii"))
     stdout.write(body)
     stdout.flush()
-

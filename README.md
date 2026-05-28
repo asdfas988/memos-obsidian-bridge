@@ -4,6 +4,8 @@
 MemTensor/MemOS 的分层记忆思想，把本地 Obsidian vault 变成可检索、
 可压缩、可持续演化的 agent memory。
 
+这是一个非官方的 MemOS-inspired 本地工具，不隶属于 MemTensor/MemOS 官方项目。
+
 它不会修改你的 Obsidian 笔记正文。默认只读取 Markdown，写入自己的
 SQLite 数据库。
 
@@ -15,6 +17,7 @@ SQLite 数据库。
 - Claude/Codex 可接入：提供 CLI、stdio MCP server、Agent Skill 指令片段。
 - Token 控制：`context` 命令只注入压缩后的证据片段，而不是整篇 vault 内容。
   MemOS README 中的 35.24% memory token saving 可作为目标指标，本地实际节省率需要用你的任务集评测。
+- 自动演化入口：`capture-task` 写入 trace，`evolve` 归纳 policy / candidate skill，`sync-agent-memory` 刷新索引。
 
 ## 快速开始
 
@@ -40,7 +43,18 @@ powershell -ExecutionPolicy Bypass -File scripts\bootstrap-agent-memory.ps1 `
 
 ```powershell
 # 增加任务经验
-python -m memos_obsidian_bridge add --kind trace --title "修复前端构建失败" --tags codex,debug --body "问题、行动、结果..."
+python -m memos_obsidian_bridge capture-task --agent-memory "D:\AgentMemory" `
+  --task "修复前端构建失败" `
+  --agent codex `
+  --outcome success `
+  --result "构建通过" `
+  --verification "npm run build" `
+  --lessons "先看完整错误，再做最小修复。" `
+  --tags codex,debug `
+  --sync
+
+# 从 trace 自动归纳 policy 和 candidate skill
+python -m memos_obsidian_bridge evolve --agent-memory "D:\AgentMemory" --sync
 
 # 增加可复用技能
 python -m memos_obsidian_bridge add-skill `
@@ -52,9 +66,25 @@ python -m memos_obsidian_bridge add-skill `
 # 生成可注入 Claude/Codex 的压缩上下文
 python -m memos_obsidian_bridge context "整理 MemOS 架构并写入项目文档" --max-chars 6000
 
+# 估算压缩记忆相比原始召回全文节省了多少 token
+python -m memos_obsidian_bridge measure-savings "整理 MemOS 架构并写入项目文档" --max-chars 6000 --json
+
 # 启动 MCP stdio server
 python -m memos_obsidian_bridge --vault "D:\AgentMemory" mcp
 ```
+
+## 评测实测效果
+
+先用 `context` 看本次实际会注入 Claude/Codex 的压缩记忆包，再用
+`measure-savings` 对比“原始召回全文”和“压缩 context pack”的估算 token：
+
+```powershell
+python -m memos_obsidian_bridge --db ".memoryos\memory.db" --vault "D:\AgentMemory" `
+  measure-savings "你的真实任务描述" --max-chars 4000
+```
+
+这个结果适合评估本地记忆库是否减少上下文注入量。若要得到计费级精度，
+需要再对照 Claude Code、Codex 或 API 提供的实际 usage/token 日志。
 
 ## MCP 配置示例
 
@@ -64,6 +94,7 @@ python -m memos_obsidian_bridge --vault "D:\AgentMemory" mcp
 ## 设计说明
 
 详细架构见 [docs/architecture.md](docs/architecture.md)。
+自动演化说明见 [docs/automatic-evolution.md](docs/automatic-evolution.md)。
 
 ## 分享给别人
 

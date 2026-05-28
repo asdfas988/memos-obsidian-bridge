@@ -10,8 +10,20 @@ python -m memos_obsidian_bridge context "<task description>" --db ".memoryos/mem
 Treat memory results as hints with source paths. Verify live code and current
 documents before making changes.
 
+Estimate context savings when needed:
+
+```powershell
+python -m memos_obsidian_bridge measure-savings "<task description>" --db ".memoryos/memory.db" --vault "<AGENT_MEMORY_PATH>" --max-chars 4000
+```
+
 Persist useful outcomes after completion:
 
 ```powershell
-python -m memos_obsidian_bridge add --kind trace --title "<short result>" --tags codex,task --body "<problem, action, result, verification>"
+python -m memos_obsidian_bridge capture-task --agent-memory "<AGENT_MEMORY_PATH>" --task "<task>" --result "<result>" --verification "<checks>" --lessons "<lesson>" --tags codex,task --sync
+```
+
+Periodically induce policies and candidate skills:
+
+```powershell
+python -m memos_obsidian_bridge evolve --agent-memory "<AGENT_MEMORY_PATH>" --sync
 ```
